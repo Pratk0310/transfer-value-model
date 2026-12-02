@@ -1,0 +1,22 @@
+# Data handling
+pandas
+numpy
+duckdb
+
+# Charts
+matplotlib
+seaborn
+
+# Modelling
+scikit-learn
+statsmodels
+xgboost
+shap
+
+# Scraping practice (Wikipedia)
+requests
+lxml
+
+# Notebooks
+jupyter
+ipykernel

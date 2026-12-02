@@ -1,0 +1,25 @@
+# --- Data: keep it local, never upload to GitHub ---
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+*.duckdb
+*.parquet
+*.csv.gz
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+*.egg-info/
+
+# --- Environments and secrets ---
+.env
+.venv/
+venv/
+
+# --- Editors / OS ---
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
