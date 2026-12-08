@@ -20,3 +20,4 @@ lxml
 # Notebooks
 jupyter
 ipykernel
+pyarrow
