@@ -14,7 +14,7 @@ It's the raw material for the final README, the pipeline documentation and the L
 |---|---|---|---|
 | 0 | Environment: Python, VS Code, Git, GitHub | ✅ Done (3 Dec 2026) | `requirements.txt`, `notebooks/00_setup_check.ipynb` |
 | 1 | Open Transfermarkt dataset → "before the window" player snapshot | ✅ Done (8 Dec 2026) | `notebooks/01_data_load.ipynb` |
-| 2 | Summer 2026 fees from Wikipedia (all 5 leagues) | 🔄 In progress | `notebooks/02_wikipedia_fees.ipynb`, `src/download_club_pages.py` |
+| 2 | Summer 2026 fees from Wikipedia (all 5 leagues) | ✅ Done (8 Dec 2026) | `notebooks/02_wikipedia_fees.ipynb`, `src/download_club_pages.py`, `src/wiki_fees.py`, `src/build_summer_fees.py` |
 | 3 | 2026–27 performance up to the winter break (Understat) | ⏳ To do | |
 | 4 | EDA | ⏳ To do | |
 | 5 | Feature engineering | ⏳ To do | |
@@ -111,23 +111,66 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 - Parsed from the 2026–27 season pages' stadium tables, with links to each club's article (`extract_links="body"`): GB1 20 · ES1 20 · IT1 20 · L1 18 · FR1 18 = **96 clubs**.
 - Club season page title pattern: `2026–27_<club article>_season`.
 
-### La Liga, Serie A, Bundesliga, Ligue 1 🔄
+### La Liga, Serie A, Bundesliga, Ligue 1 ✅
 - **Finding:** the Spanish, German and French transfer lists have **no fees** (squad-style "Player (from Club)"). The Italian list has fees in theory, but only **6 disclosed** in-window (302 undisclosed, 319 loans).
-- **Decision (8 Dec):** hybrid scope covering all 5 leagues. Premier League from the England list; the other four from **club season pages** (76 clubs). Coverage gaps reported honestly.
-- Club page coverage varies: e.g. Barcelona and Dortmund list fees; Marseille's incoming table was empty.
-- Known issues to handle:
-  - European decimal commas ("€16,4m" must read 16.4, not 164).
-  - Name aliases: Italian list says "Milan" / "Inter"; season pages say "AC Milan" / "Inter Milan".
-  - Fees with variables, e.g. "€70M plus €10M in variables". Decision on add-ons pending.
-  - Deals between two top 5 clubs appear on both clubs' pages, so de-duplication is needed.
-  - Moves out of England into other leagues (Gordon, Rodri → Barcelona) must not be double-counted.
-  - One malformed row on the Italian page (Ervin Bashi; date cell shifted).
+- **Decision (8 Dec):** hybrid scope covering all 5 leagues. Premier League from the England list; the other four from **club season pages**. Coverage gaps reported honestly.
+- Club season pages downloaded with `src/download_club_pages.py`: **62 of 76 exist**. Missing (no 2026–27 page): Cagliari, Frosinone, Lecce, Parma, Sassuolo, Torino, Udinese, Angers, Auxerre, Brest, Le Mans, Lorient, Nice, Toulouse.
+- Club page layouts vary (13+ column layouts; some two-row headers like `('Fee', 'Summer')`). The parser identifies incoming tables by the **nearest heading above each table** ("In", "Transfers in", "Loans in", "Other acquisitions") and skips "Out", "Loan returns", "Loans ended", squad lists and the winter window.
+- Some pages have no fee column (Real Madrid, Real Betis, Espanyol, Deportivo) or no transfer section at all (Augsburg); some fee columns only say "Transfer" (treated as undisclosed).
+
+### Fee parsing rules (`src/wiki_fees.py → parse_fee`)
+| Text on the page | Result |
+|---|---|
+| £34.5m / £600,000 | permanent, converted at £1 = €1.17 |
+| €1,000,000 / €5m / €48.5 million | permanent |
+| €16,4m (decimal comma) | 16.4, not 164 |
+| €70m + €10m variables | base 70, total 80 |
+| €10m–€15m (incl. bonuses) | base 10, total 15 |
+| Free / Free transfer / End of contract | free, 0 |
+| Loan / Loan (€1m) / €2.5m (loan) | loan (loan fee kept if given) |
+| €4.7m (from loan to definitive purchase) | permanent 4.7 |
+| Loan return / End of loan / Loan extended | dropped (not a signing) |
+| Undisclosed / Transfer / — / N/A | undisclosed |
+
+### Combining sources (`src/build_summer_fees.py`)
+- **Window:** 3 Feb – 5 Sep 2026 (the day after the winter window closed, to deadline day 1 Sep plus deals announced 2–3 Sep). Free agents signed after the window (e.g. Carvajal → Getafe, 13 Oct) are excluded.
+- **Buyer must be one of the 96 clubs** in a top 5 league in 2026–27 (from the season pages).
+- **Club-name aliases:** Milan → AC Milan, Inter → Inter Milan, "Strasborug" (a typo on Wikipedia) → Strasbourg.
+- **De-duplication:** one row per player + buying league. Where several sources report the same deal, the row with a disclosed fee wins, then source priority: Premier League buyers: England list > Italy list > club page > dataset; other leagues: club page > England list > Italy list > dataset.
+- **Open dataset rows:** only its **paid** moves are added (its fee-0 rows mix free transfers, loans and loan returns).
+- **Add-ons decision:** `fee_base_eur_m` (guaranteed fee) is the main figure; `fee_total_eur_m` keeps base + add-ons where listed. Note: the England list sometimes quotes totals, club pages usually base + variables separately (e.g. Gordon: €70m base on Barcelona's page vs €81m on the England list).
+- **Player linking** (to join with the June 2026 player snapshot), in order: same move in the dataset → exact name (club must fit, or a lone match must be an active player) → same words reordered ('Lee Kang-in' = 'Kang-in Lee') → first initial + surname + club ('Andy Robertson' = 'Andrew Robertson'). Manual alias: 'Sávio' = 'Savinho' (Transfermarkt name). A naive unique-name match had wrongly linked him to a different Sávio at Rio Ave; the stricter rules fixed it.
+- Names normalised: accents removed, special letters transliterated (ð→d, ø→o, æ→ae, ß→ss…), footnotes and brackets removed.
+
+### Results (8 Dec 2026)
+- **676 signings** by top 5 clubs; **315 with a disclosed fee**, totalling **€6.03bn** (base fees).
+
+| League | Disclosed fees | Spend (€m) | Median (€m) | Largest (€m) |
+|---|---|---|---|---|
+| Premier League | 98 | 3,575 | 27.0 | 146.2 |
+| Serie A | 92 | 1,040 | 6.0 | 74.0 |
+| Bundesliga | 65 | 639 | 5.0 | 55.0 |
+| La Liga | 34 | 436 | 4.5 | 70.0 |
+| Ligue 1 | 26 | 337 | 7.8 | 50.0 |
+
+- Biggest deals: Enzo Fernández → Man City €146m, Morgan Rogers → Chelsea €137m, Elliot Anderson → Man City €136m, Barcola → Liverpool €124m, Tonali → Spurs €108m, Mateus Fernandes → Spurs €99m, Bouaddi → Man City €95m, Bruno Guimarães → Arsenal €88m, Savinho → Spurs €88m, Baleba → Man Utd €76m, Gonçalo Ramos → AC Milan €74m.
+- **Cross-check:** 55 deals have a fee from 2+ sources; **median gap 0%**. Larger gaps are explained by add-ons (Gordon, Rodri, Hincapié).
+- **Player linking:** 553 of 676 signings linked to a Transfermarkt `player_id`; **272 of 315 disclosed-fee deals, covering 96.9% of disclosed spend**. The unlinked are mostly academy/lower-league players not in the open dataset (e.g. from the Championship), so they have no pre-transfer features anyway.
+- **Limitations to state publicly:** Premier League fees are near-complete; other leagues depend on club pages (14 clubs have none, a few pages lack fee columns); undisclosed fees are common outside England; La Liga and Ligue 1 totals are therefore understated.
+
+**Outputs** (in `data/processed/`, git-ignored, rebuilt by running the scripts):
+- `summer_2026_signings.parquet` / `.csv`: one row per signing with player, `player_id`, match method, buyer, league, seller, date, fee status, base and total fee (€m), raw fee text, source, number of sources, and min/max fee across sources
+- `summer_2026_coverage.csv`: per club, whether a page existed, signings found, disclosed fees
+- `clubs_wiki.csv`: the 96 clubs with league and Wikipedia article
+
+**To reproduce:** `python src/download_club_pages.py` then `python src/build_summer_fees.py`.
 
 ---
 
 ## Open questions / to do
-- [ ] Add-ons: base fee only, or base + variables? (Affects e.g. Barcelona's signings.)
+- [x] Add-ons: base fee is the main figure; total (with add-ons) kept alongside (decided 8 Dec).
 - [ ] Stale-valuation rule for fast-rising young players.
+- [ ] Some players' "club before" in the dataset is a loan club (e.g. Palestra at Cagliari, owned by Atalanta). Fine for features, but worth noting in EDA.
 - [ ] Cut-off date for 2026–27 performance data (proposed: 31 Dec 2026, same for all leagues).
 - [ ] January 2027 signings are out of scope (possible follow-up post).
 - [ ] Backtest the method on summer 2025 signings vs their 2025–26 performance.
@@ -140,4 +183,4 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 | 1 Dec 2026 | Project idea, pipeline plan, scope choices (open dataset + scraping practice, top 5 leagues, both post angles) |
 | 3 Dec 2026 | Stage 0 setup; first commit; data downloaded; first SQL queries |
 | 4 Dec 2026 | Published to GitHub; explored transfers/competitions; found data-quality issues |
-| 8 Dec 2026 | JOIN; 2025 validation; 2026 coverage gap; player snapshot; England fees scraped and cleaned; club lists; scope decision for other leagues; download script for club pages |
+| 8 Dec 2026 | JOIN; 2025 validation; 2026 coverage gap; player snapshot; England fees scraped and cleaned; club lists; scope decision for other leagues; club pages downloaded (62/76); full fee pipeline built (`wiki_fees.py`, `build_summer_fees.py`): 676 signings, 315 disclosed fees (€6.03bn), 97% of disclosed spend linked to player IDs. Stage 2 complete. |
