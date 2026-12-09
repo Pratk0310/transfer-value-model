@@ -15,7 +15,8 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 0 | Environment: Python, VS Code, Git, GitHub | ✅ Done (3 Dec 2026) | `requirements.txt`, `notebooks/00_setup_check.ipynb` |
 | 1 | Open Transfermarkt dataset → "before the window" player snapshot | ✅ Done (8 Dec 2026) | `notebooks/01_data_load.ipynb` |
 | 2 | Summer 2026 fees from Wikipedia (all 5 leagues) | ✅ Done (8 Dec 2026) | `notebooks/02_wikipedia_fees.ipynb`, `src/download_club_pages.py`, `src/wiki_fees.py`, `src/build_summer_fees.py` |
-| 3 | 2026–27 performance up to the winter break (Understat) | ⏳ To do | |
+| 3a | Club strength: our own Elo ratings (buyer and seller) | ✅ Done (9 Dec 2026) | `src/club_elo.py`, `src/build_club_strength.py` |
+| 3b | Player performance rating (Understat xG data, 2025–26 and 2026–27) | ⏸ Waiting: Understat offline since 9 Dec | `src/download_understat_clubelo.py` |
 | 4 | EDA | ⏳ To do | |
 | 5 | Feature engineering | ⏳ To do | |
 | 6 | Models: OLS hedonic baseline → XGBoost → SHAP | ⏳ To do | |
@@ -32,10 +33,13 @@ It's the raw material for the final README, the pipeline documentation and the L
 | Wikipedia: *List of English football transfers summer 2026* | Premier League fees | One table with fees in £ |
 | Wikipedia: 2026–27 league season pages (PL, La Liga, Serie A, Bundesliga, Ligue 1) | Official club lists per league, plus links to club articles | |
 | Wikipedia: 2026–27 club season pages (La Liga, Serie A, Bundesliga, Ligue 1) | Fees for those four leagues | Coverage varies by club (see Stage 2) |
-| Understat | 2026–27 player performance (xG, xA, minutes…) | Stage 3 |
+| Understat | Player xG, xA, xGChain, xGBuildup (2024–25 to 2026–27) | **Offline since 9 Dec 2026** ("We will come back soon" page). Download script ready. |
+| Open dataset `games` table | 79,389 match results 2012–Jun 2026 (leagues, domestic cups, European cups) | Used to calculate our own club Elo ratings |
+| Club Elo archive (github.com/tonyelhabr/club-rankings, Mar 2023–Jan 2026) | Checking our Elo ratings | Club Elo's own API (api.clubelo.com) was unreachable on 9 Dec 2026. Extract kept in `data/raw/` (not on GitHub). |
 
 Transfermarkt itself is **not** scraped: its terms prohibit automated access.
 FBref was ruled out for advanced stats: it lost its Opta advanced data in January 2026.
+SofaScore / FotMob match ratings were considered (9 Dec) and ruled out: FotMob's terms forbid scraping and reuse, the ratings are a black box, and we'd need them for thousands of players. We build our own transparent rating instead.
 
 ---
 
@@ -143,7 +147,7 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 - Names normalised: accents removed, special letters transliterated (ð→d, ø→o, æ→ae, ß→ss…), footnotes and brackets removed.
 
 ### Results (8 Dec 2026)
-- **676 signings** by top 5 clubs; **315 with a disclosed fee**, totalling **€6.03bn** (base fees).
+- **676 signings** by top 5 clubs; **315 with a disclosed fee**, totalling **€6.03bn** (base fees). *(Revised on 9 Dec to 667 signings / 307 fees / €5.99bn after the fixes in Stage 3.)*
 
 | League | Disclosed fees | Spend (€m) | Median (€m) | Largest (€m) |
 |---|---|---|---|---|
@@ -167,11 +171,51 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 
 ---
 
+## Stage 3: Club strength and player rating (9 Dec 2026 →)
+
+### Design decisions (9 Dec)
+- **Player rating:** our own position-adjusted rating instead of SofaScore-style match ratings. Plan: Understat stats per 90 (npxG, xA, xGChain, xGBuildup, shots, key passes), shrunk towards the position average for low-minute players, z-scored within position group (CB, FB, CM, AM/W, FW) using Transfermarkt positions, combined with role-based weights set from football logic (not learned from market value, to avoid circularity), reported as a 0–100 percentile. Checks: top 10 per position, season-to-season stability, relation to market value. Limits: no defensive stats in Understat; goalkeepers not covered; players from non-top-5 leagues get a fallback rating from dataset goals/assists/minutes.
+- **Club strength, two separate roles:**
+  - *Selling club* (club before the window) goes **into the fair-value model**: a player at a strong club is worth more.
+  - *Buying club* goes **only into the overpaid/bargain analysis** ("do strong/rich clubs pay more than fair value?"). It must not enter fair value, otherwise rich buyers would make their own signings look fair by definition.
+  - Interest from several clubs / bidding wars: no reliable open data. Stated as a limitation.
+- **Model plan:** build v1 without xG (dataset stats + Elo) now; add Understat as an upgrade when it's back, and report the accuracy gain from xG.
+
+### Understat outage
+- 9 Dec 2026: both Understat's data endpoint and its pages return a maintenance page ("We will come back soon"), confirmed from two networks. `src/download_understat_clubelo.py` is ready (data endpoint first, embedded-page fallback). Re-run when the site is back.
+
+### Our own Elo ratings (`src/club_elo.py`)
+- Club Elo's API was unreachable (connection timeout from India; host not resolving from elsewhere), so we calculate Elo from the dataset's 79,389 match results (leagues, domestic cups, European competitions, Jul 2012 – Jun 2026).
+- Method: standard Elo. Expected result from the rating gap plus home advantage; rating change = K × weight × margin multiplier × (actual − expected). Margin multiplier from World Football Elo (1, 1.5, (11+GD)/8). Domestic cups weigh 0.5; **European games weigh more**, because they're what links the leagues to each other.
+- Newcomers: everyone starts at 1500 in 2012–13 (burn-in). Later newcomers, and clubs returning after 300+ days away (promoted again), start at the **20th percentile of the league they join**, not at 1500.
+- Tuning: grid search over K (15–40), home advantage (50–80) and European weight (1–6), scored by correlation with Club Elo's published ratings on 14 Jun 2024, 14 Jun 2025 and 14 Jan 2026 (~200 clubs in 9 leagues). Chosen: **K = 30, home advantage = 50, European weight = 4**.
+- **Result: correlation with Club Elo 0.92 / 0.93 / 0.92** on the three check dates (first untuned version: 0.87). Our scale is wider than Club Elo's (top clubs ~2,250 vs ~2,000); only relative strength matters for the model.
+- Strongest clubs on 14 Jun 2026 (our Elo): PSG, Bayern, Arsenal, Barcelona, Real Madrid, Man United, Man City, Leverkusen, Atlético, Inter.
+
+### Club strength attached to signings (`src/build_club_strength.py`)
+- 96 top 5 clubs (Wikipedia names) matched to dataset club IDs: 92 automatically/with a short manual list; 4 promoted clubs not in the dataset at all (Coventry City, Racing Santander, SV Elversberg, Le Mans).
+- Promoted clubs with no recent league/European games (the four above, plus Monza and Troyes, whose ratings were frozen at their last relegation) get the **20th percentile of their 2026–27 league**. Cup games are ignored for this check, because relegated clubs still play cup ties.
+- `buyer_elo` for all 667 signings; `seller_elo` for 531 (sellers outside the dataset's coverage, e.g. Championship clubs, have none).
+
+### Fixes to the signings table made along the way (9 Dec)
+- **False club match caught:** "Stoke City" had matched "Manchester City" through the shared word "City". Club matching now ignores generic words (city, united, town, real, FC…) and requires a shared distinctive word (`match_club_name` in `src/wiki_fees.py`).
+- **Relegated buyers removed:** the dataset files clubs under their last tracked league, so some of its "top 5" moves were to clubs not in a top 5 league in 2026–27 (Pisa, Southampton, Stoke City, Swansea, Wolves). Now dropped.
+- **Spelling duplicates merged:** same buyer + nearly the same name (≥ 0.88 similarity), e.g. "Dastan Satpaev" / "Satpayev" at Chelsea, is now one signing.
+- Updated totals: **667 signings, 307 with a disclosed fee (€5.99bn)**: Premier League 93 (€3.55bn), Serie A 89 (€1.03bn), Bundesliga 65 (€0.64bn), La Liga 34 (€0.44bn), Ligue 1 26 (€0.34bn).
+- A handful of players moved twice in the window (e.g. Openda: Leipzig → Juventus, then loaned to Lyon; Alajbegović: back to Leverkusen, then sold to Juventus). Both moves are kept as separate events.
+
+**Outputs:** `data/processed/club_elo.parquet` (every club, Elo on 14 Jun 2026 and 14 Jun 2025), `data/processed/top5_clubs_2026_27.csv` (96 clubs with dataset ID and Elo), `summer_2026_signings` now with `buyer_elo`, `seller_club_id`, `seller_elo`.
+**To reproduce:** `python src/build_summer_fees.py` then `python src/build_club_strength.py`.
+
+---
+
 ## Open questions / to do
 - [x] Add-ons: base fee is the main figure; total (with add-ons) kept alongside (decided 8 Dec).
 - [ ] Stale-valuation rule for fast-rising young players.
 - [ ] Some players' "club before" in the dataset is a loan club (e.g. Palestra at Cagliari, owned by Atalanta). Fine for features, but worth noting in EDA.
 - [ ] Cut-off date for 2026–27 performance data (proposed: 31 Dec 2026, same for all leagues).
+- [ ] Re-run `src/download_understat_clubelo.py` once Understat is back; then build the xG-based rating.
+- [ ] If Understat stays down: fallback for 2026–27 performance from FBref basic stats (≤ 10 requests/minute allowed).
 - [ ] January 2027 signings are out of scope (possible follow-up post).
 - [ ] Backtest the method on summer 2025 signings vs their 2025–26 performance.
 
@@ -184,3 +228,4 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 | 3 Dec 2026 | Stage 0 setup; first commit; data downloaded; first SQL queries |
 | 4 Dec 2026 | Published to GitHub; explored transfers/competitions; found data-quality issues |
 | 8 Dec 2026 | JOIN; 2025 validation; 2026 coverage gap; player snapshot; England fees scraped and cleaned; club lists; scope decision for other leagues; club pages downloaded (62/76); full fee pipeline built (`wiki_fees.py`, `build_summer_fees.py`): 676 signings, 315 disclosed fees (€6.03bn), 97% of disclosed spend linked to player IDs. Stage 2 complete. |
+| 9 Dec 2026 | Decided on our own player rating (not SofaScore) and two roles for club strength (seller → model, buyer → overpay analysis). Understat offline; Club Elo API unreachable. Built our own Elo from 79k matches (0.92 correlation with Club Elo after tuning); attached buyer/seller strength to signings; fixed a false club match, removed relegated buyers, merged spelling duplicates (667 signings, 307 disclosed fees). |

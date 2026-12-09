@@ -42,6 +42,38 @@ def normalise_name(name):
 
 
 # ---------------------------------------------------------------------------
+# Club names
+# ---------------------------------------------------------------------------
+
+# words that don't identify a club: 'Stoke City' must not match 'Manchester City'
+GENERIC_CLUB_WORDS = {"fc", "cf", "ac", "as", "sc", "afc", "club", "de", "calcio", "football", "futbol", "sv",
+                      "vfl", "vfb", "tsg", "rc", "ssc", "ss", "ud", "ca", "cd", "rcd", "sd", "ogc", "fsv", "bsc",
+                      "city", "united", "town", "real", "sporting", "athletic", "olympique", "stade", "spa", "s"}
+
+
+def club_name_tokens(name):
+    """Distinctive words of a club name: 'TSG 1899 Hoffenheim' -> {'hoffenheim'}."""
+    words = normalise_name(name).replace("-", " ").split()
+    return {w for w in words if w not in GENERIC_CLUB_WORDS and not w.isdigit() and len(w) > 1}
+
+
+def match_club_name(name, candidates, threshold=0.6):
+    """Best matching club name from `candidates`, or None. Requires a shared distinctive word."""
+    import difflib
+    best, best_score = None, 0.0
+    a = club_name_tokens(name)
+    for cand in candidates:
+        b = club_name_tokens(cand)
+        if not (a & b):
+            continue
+        score = len(a & b) / len(a | b) + 0.5 * difflib.SequenceMatcher(
+            None, normalise_name(name), normalise_name(cand)).ratio()
+        if score > best_score:
+            best, best_score = cand, score
+    return best if best_score >= threshold else None
+
+
+# ---------------------------------------------------------------------------
 # Fees
 # ---------------------------------------------------------------------------
 

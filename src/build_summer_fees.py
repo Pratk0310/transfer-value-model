@@ -15,6 +15,7 @@ Writes:
   data/processed/summer_2026_coverage.csv       per-club coverage report
 """
 
+import difflib
 import os
 import sys
 
@@ -22,7 +23,7 @@ import duckdb
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
-from wiki_fees import normalise_name, read_club_page, read_country_list   # noqa: E402
+from wiki_fees import match_club_name, normalise_name, read_club_page, read_country_list   # noqa: E402
 
 WINDOW_START = "2026-02-03"    # day after the winter 2026 window closed
 WINDOW_END = "2026-09-05"      # deadline day was 1 Sep; a few deals were announced 2-3 Sep
@@ -172,14 +173,35 @@ def main():
     # (league, not club name: the open dataset spells clubs differently, e.g. 'Man Utd')
     wiki["name_key"] = wiki["player"].map(normalise_name)
     tm_rows["name_key"] = tm_rows["player"].map(normalise_name)
-    # attach the Wikipedia buyer to dataset rows where the same player/league appears on Wikipedia
+    # attach the Wikipedia buyer to dataset rows where the same player/league appears on Wikipedia;
+    # otherwise match the dataset's club name to one of the 96 clubs of 2026-27. The dataset files
+    # clubs under their last tracked league, so relegated clubs (Wolves, Pisa, Stoke...) are dropped here.
     buyer_lookup = wiki.drop_duplicates(["name_key", "league"]).set_index(["name_key", "league"])["buyer"]
-    tm_rows["buyer"] = [buyer_lookup.get((k, lg), b) for k, lg, b in
-                        zip(tm_rows["name_key"], tm_rows["league"], tm_rows["tm_buyer"])]
+    clubs_by_league = clubs.groupby("league")["club"].apply(list)
+    tm_rows["buyer"] = [
+        buyer_lookup.get((k, lg)) or match_club_name(b, clubs_by_league.get(lg, []))
+        for k, lg, b in zip(tm_rows["name_key"], tm_rows["league"], tm_rows["tm_buyer"])
+    ]
+    dropped = tm_rows[tm_rows["buyer"].isna()]
+    if len(dropped):
+        print("Dataset moves dropped (buyer not in a 2026-27 top 5 league):",
+              ", ".join(sorted(set(dropped["tm_buyer"]))))
+    tm_rows = tm_rows[tm_rows["buyer"].notna()].copy()
 
     cols = ["player", "name_key", "seller", "buyer", "league", "date", "kind",
             "fee_base_eur_m", "fee_total_eur_m", "fee_raw", "source"]
     allrows = pd.concat([wiki[cols], tm_rows[cols]], ignore_index=True)
+
+    # same buyer + nearly the same name = same signing, spelled differently ('Satpaev' / 'Satpayev')
+    canonical = {}
+    for buyer, group in allrows.groupby("buyer"):
+        seen = []
+        for key in group["name_key"].unique():
+            close = difflib.get_close_matches(key, seen, n=1, cutoff=0.88)
+            canonical[(buyer, key)] = close[0] if close else key
+            if not close:
+                seen.append(key)
+    allrows["name_key"] = [canonical[(b, k)] for b, k in zip(allrows["buyer"], allrows["name_key"])]
 
     # cross-check: how far apart are the fees when two sources report the same deal?
     disclosed = allrows[allrows["fee_base_eur_m"] > 0]
