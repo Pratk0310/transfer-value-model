@@ -109,7 +109,8 @@ def parse_fee(fee_text, heading="", move_type=""):
     if text.startswith("free") or "end of contract" in text or "free" in str(move_type).lower():
         return "free", 0.0, 0.0
 
-    is_loan = ("loan" in context) and not any(w in text for w in ("definitive", "purchase", "obligation"))
+    is_loan = ("loan" in context) and not any(
+        w in context for w in ("definitive", "permanent", "redeem", "from loan to"))
     amounts = [amount_in_eur_m(*m) for m in AMOUNT.findall(fee_text if isinstance(fee_text, str) else "")]
 
     if amounts:
@@ -212,6 +213,7 @@ def read_club_page(path, buyer):
         fee_col = find_column(table.columns, r"fee")
         date_col = find_column(table.columns, r"^date$")
         type_col = find_column(table.columns, r"^type$")
+        notes_col = find_column(table.columns, r"^notes?$")
 
         for _, r in table.iterrows():
             rows.append({
@@ -220,7 +222,7 @@ def read_club_page(path, buyer):
                 "buyer": buyer,
                 "fee_raw": strip_footnotes(r.get(fee_col)),
                 "date_raw": strip_footnotes(r.get(date_col)) if date_col else "",
-                "move_type": strip_footnotes(r.get(type_col)) if type_col else "",
+                "move_type": " ".join(strip_footnotes(r.get(c)) for c in (type_col, notes_col) if c),
                 "heading": heading,
             })
 

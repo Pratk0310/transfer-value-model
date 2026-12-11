@@ -17,7 +17,7 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 2 | Summer 2026 fees from Wikipedia (all 5 leagues) | ✅ Done (8 Dec 2026) | `notebooks/02_wikipedia_fees.ipynb`, `src/download_club_pages.py`, `src/wiki_fees.py`, `src/build_summer_fees.py` |
 | 3a | Club strength: our own Elo ratings (buyer and seller) | ✅ Done (9 Dec 2026) | `src/club_elo.py`, `src/build_club_strength.py` |
 | 3b | Player performance rating (Understat xG data, 2025–26 and 2026–27) | ⏸ Waiting: Understat offline since 9 Dec | `src/download_understat_clubelo.py` |
-| 4 | EDA | ⏳ To do | |
+| 4 | EDA | 🔄 In progress (11 Dec 2026) | `notebooks/04_eda.ipynb` |
 | 5 | Feature engineering | ⏳ To do | |
 | 6 | Models: OLS hedonic baseline → XGBoost → SHAP | ⏳ To do | |
 | 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | ⏳ To do | |
@@ -209,6 +209,26 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 
 ---
 
+## Stage 4: Exploring the data (11 Dec 2026 →)
+
+Notebook: `notebooks/04_eda.ipynb` (written by Pratik, cell by cell).
+
+### Findings so far
+- **Fees are right-skewed** (most under €10m, a tail to €146m) and roughly **log-normal**: bell-shaped on a log scale. Decision: the model predicts **log(value)**, so errors are judged in percentages, big deals don't dominate, and coefficients read as % effects.
+- **Round-number clustering:** spikes at €1m, €5m, ~€25m, €40m. Clubs negotiate in round numbers.
+- **League gap:** median disclosed fee: Premier League €30.1m vs €4.5–7.8m elsewhere (4–7×). Mean/median ratio highest in La Liga (2.8): two markets in one league (Barcelona/Real/Atlético vs the rest). La Liga and Ligue 1 have few disclosed fees (34, 26), so they're less certain.
+- **KDE by league:** Premier League peak ~€30–40m; others ~€4–8m; La Liga shows a second bump at €30–60m.
+- **Age:** median fee peaks at 21–24 (€19.9m), roughly halves after 24, €7m for 30+. Big fees (> €50m) are almost all at ages 18–27. The effect is non-linear, so the model uses age and age². Caveat: selection bias (only transferred players are visible).
+- **Fee ÷ pre-window market value:** median **1.00** (the typical deal is priced at the Transfermarkt value); mean 1.54 is pulled up by outliers. Extreme high ratios are teenagers whose valuations hadn't caught up (Zadok Yohanna 50×, Jules Ahoka 33×, Lucca Brughmans 8.8×), the stale-valuation issue.
+
+### Bug found through EDA and fixed (11 Dec)
+- Extreme *low* ratios exposed a scraping bug: Nick Woltemade → Juventus "€3.6m" against a €55m value was a **loan fee**. Some club pages (e.g. Juventus) state loans and loan returns only in a **Notes** column, which the parser didn't read.
+- Fix in `src/wiki_fees.py`: (1) also read the Notes column; (2) a loan counts as permanent only if the text says "definitive", "permanent", "redeem" or "from loan to" ("From loan to definitive purchase", e.g. Højlund → Napoli €44m). "Obligation to buy" in a "Loans in" table stays a loan, because the fee shown is only the loan fee (e.g. Moise Kean €5m).
+- Effect: only 10 Juventus rows changed. Woltemade, Sarr and Grabara became loans; Vicario and Corradi were marked as loans; 5 loan returns (Rugani, Douglas Luiz, Nico González, Ripani, Cat Berro) were removed.
+- New totals: **662 signings, 304 disclosed fees, €5.98bn**; Serie A 86 disclosed (€1.02bn).
+
+---
+
 ## Open questions / to do
 - [x] Add-ons: base fee is the main figure; total (with add-ons) kept alongside (decided 8 Dec).
 - [ ] Stale-valuation rule for fast-rising young players.
@@ -229,3 +249,4 @@ Notebook: `notebooks/02_wikipedia_fees.ipynb` · Script: `src/download_club_page
 | 4 Dec 2026 | Published to GitHub; explored transfers/competitions; found data-quality issues |
 | 8 Dec 2026 | JOIN; 2025 validation; 2026 coverage gap; player snapshot; England fees scraped and cleaned; club lists; scope decision for other leagues; club pages downloaded (62/76); full fee pipeline built (`wiki_fees.py`, `build_summer_fees.py`): 676 signings, 315 disclosed fees (€6.03bn), 97% of disclosed spend linked to player IDs. Stage 2 complete. |
 | 9 Dec 2026 | Decided on our own player rating (not SofaScore) and two roles for club strength (seller → model, buyer → overpay analysis). Understat offline; Club Elo API unreachable. Built our own Elo from 79k matches (0.92 correlation with Club Elo after tuning); attached buyer/seller strength to signings; fixed a false club match, removed relegated buyers, merged spelling duplicates (667 signings, 307 disclosed fees). |
+| 11 Dec 2026 | Stage 4 EDA started (notebook written by Pratik): fee distribution (log-normal → model on log value), league gap, KDE by league, age vs fee, fee ÷ value. EDA exposed a loan-parsing bug (Notes column); fixed in `wiki_fees.py` (662 signings, 304 disclosed fees, €5.98bn). |
