@@ -17,7 +17,7 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 2 | Summer 2026 fees from Wikipedia (all 5 leagues) | ✅ Done (8 Dec 2026) | `notebooks/02_wikipedia_fees.ipynb`, `src/download_club_pages.py`, `src/wiki_fees.py`, `src/build_summer_fees.py` |
 | 3a | Club strength: our own Elo ratings (buyer and seller) | ✅ Done (9 Dec 2026) | `src/club_elo.py`, `src/build_club_strength.py` |
 | 3b | Player performance rating (Understat xG data, 2025–26 and 2026–27) | ⏸ Waiting: Understat offline since 9 Dec | `src/download_understat_clubelo.py` |
-| 4 | EDA | 🔄 In progress (11 Dec 2026) | `notebooks/04_eda.ipynb` |
+| 4 | EDA | ✅ Done (13 Dec 2026) | `notebooks/04_eda.ipynb` |
 | 5 | Feature engineering | ⏳ To do | |
 | 6 | Models: OLS hedonic baseline → XGBoost → SHAP | ⏳ To do | |
 | 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | ⏳ To do | |
@@ -227,6 +227,24 @@ Notebook: `notebooks/04_eda.ipynb` (written by Pratik, cell by cell).
 - Effect: only 10 Juventus rows changed. Woltemade, Sarr and Grabara became loans; Vicario and Corradi were marked as loans; 5 loan returns (Rugani, Douglas Luiz, Nico González, Ripani, Cat Berro) were removed.
 - New totals: **662 signings, 304 disclosed fees, €5.98bn**; Serie A 86 disclosed (€1.02bn).
 
+### More findings (11–13 Dec)
+- **Premium vs buying-club strength (our Elo):** correlation of log(fee ÷ value) with buyer Elo = **0.19**, weak. The pattern is driven by **league, not strength**: Premier League clubs sit above 1× at every Elo level, while the very strongest clubs (Elo > 2,000: Barcelona, Real Madrid, PSG, Bayern, Arsenal) pay about 1.0×. Interpretation: the premium follows **money and bargaining power**, not football strength (Elo measures strength, not wealth).
+- **Median fee ÷ market value by buying league:** Premier League **1.36**, Serie A 0.97, Ligue 1 0.93, Bundesliga 0.87, La Liga **0.75**. Headline candidate: "Premier League clubs pay a 36% premium". To be re-tested against our own fair value (Stage 7).
+- **Position** (6 groups from Transfermarkt sub-positions: GK, CB, FB, CM, AM/W, FW; 47 signings without a position): median fees €10–17m for every group (forwards lowest at €10.3m); median premium 1.0–1.1 everywhere. **League and age matter far more than position for price.** Position stays in the model, because it changes how performance is valued.
+- **Contract length** (years left on 1 Jul 2026; median 3): players with **≤ 1 year left: median fee €6.5m, premium 0.91** (sold ~9% below value: the seller risks losing them for free); 1–2 years 1.12; 2–3 years 1.06; 3+ years 1.06 (median fee €21m). Caveat: for ~70 deals done before early July, the dataset already shows the *new* contract, which inflates the 3+ group.
+- Notebook lesson: cells that merge/add columns are not safe to run twice (a second merge creates `_x`/`_y` columns → KeyError). Re-run with Restart → Run All.
+
+### What EDA means for the model (inputs for Stage 5)
+| Finding | Model choice |
+|---|---|
+| Values/fees log-normal | Target = log(market value) |
+| Age effect rises, then falls after ~24–27 | age and age² |
+| Big league gap | league of the player's club |
+| Club context | selling-club Elo |
+| Contract length matters | years left on contract |
+| Position changes how performance counts | position group (and interactions in XGBoost) |
+| Buyer pays more in the Premier League | buyer/league **not** in fair value; used in Stage 7 analysis |
+
 ---
 
 ## Open questions / to do
@@ -250,3 +268,4 @@ Notebook: `notebooks/04_eda.ipynb` (written by Pratik, cell by cell).
 | 8 Dec 2026 | JOIN; 2025 validation; 2026 coverage gap; player snapshot; England fees scraped and cleaned; club lists; scope decision for other leagues; club pages downloaded (62/76); full fee pipeline built (`wiki_fees.py`, `build_summer_fees.py`): 676 signings, 315 disclosed fees (€6.03bn), 97% of disclosed spend linked to player IDs. Stage 2 complete. |
 | 9 Dec 2026 | Decided on our own player rating (not SofaScore) and two roles for club strength (seller → model, buyer → overpay analysis). Understat offline; Club Elo API unreachable. Built our own Elo from 79k matches (0.92 correlation with Club Elo after tuning); attached buyer/seller strength to signings; fixed a false club match, removed relegated buyers, merged spelling duplicates (667 signings, 307 disclosed fees). |
 | 11 Dec 2026 | Stage 4 EDA started (notebook written by Pratik): fee distribution (log-normal → model on log value), league gap, KDE by league, age vs fee, fee ÷ value. EDA exposed a loan-parsing bug (Notes column); fixed in `wiki_fees.py` (662 signings, 304 disclosed fees, €5.98bn). |
+| 12–13 Dec 2026 | EDA finished: premium vs buyer Elo (weak, league-driven), premium by league (PL 1.36 → La Liga 0.75), position (little effect), contract length (≤1 yr sells at 0.91×). Model input list drafted. |
