@@ -18,7 +18,7 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 3a | Club strength: our own Elo ratings (buyer and seller) | ✅ Done (9 Dec 2026) | `src/club_elo.py`, `src/build_club_strength.py` |
 | 3b | Player performance rating (Understat xG data, 2025–26 and 2026–27) | ⏸ Waiting: Understat offline since 9 Dec | `src/download_understat_clubelo.py` |
 | 4 | EDA | ✅ Done (13 Dec 2026) | `notebooks/04_eda.ipynb` |
-| 5 | Feature engineering | ⏳ To do | |
+| 5 | Feature engineering | ✅ Done (13 Dec 2026) | `notebooks/05_features.ipynb` → `data/processed/model_table_2026-06-14.parquet` |
 | 6 | Models: OLS hedonic baseline → XGBoost → SHAP | ⏳ To do | |
 | 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | ⏳ To do | |
 | 8 | README, charts, LinkedIn carousel and post | ⏳ To do | |
@@ -247,6 +247,32 @@ Notebook: `notebooks/04_eda.ipynb` (written by Pratik, cell by cell).
 
 ---
 
+## Stage 5: Feature engineering (13 Dec 2026)
+
+Notebook: `notebooks/05_features.ipynb` (written by Pratik). Output: `data/processed/model_table_2026-06-14.parquet`, **7,375 players × 15 features**, no missing values.
+
+### Steps
+1. **Base table:** every active player's latest valuation as of 14 Jun 2026 (valued within 365 days) plus profile → 19,364 players. The median player is worth €550k.
+2. **Target:** `log_value` = natural log of market value.
+3. **Training sample restricted to the 14 leagues with match data** in the dataset (GB1, ES1, IT1, L1, FR1, PO1, NL1, TR1, BE1, GR1, SC1, DK1, UKR1, RU1) → **7,378 players**. Rule: only train on rows where the inputs are actually measured (players in Argentina, MLS, Brazil… have values but no appearance data, so they would look like non-players). Consequence: signings bought from outside these leagues can't be valued by the model.
+4. **2025/26 performance** from `appearances` (1 Jul 2025 – 14 Jun 2026, all competitions): appearances, minutes, goals, assists, league minutes, Champions League minutes, Europa League minutes (the Conference League main stage isn't in the data). Missing after the merge = didn't play → filled with 0. 1,076 players had 0 minutes.
+5. **minutes_share** = league minutes ÷ (games per club × 90), capped at 1 (games per club: 38 GB1/ES1/IT1; 34 L1/FR1/PO1/NL1/TR1; 33 SC1; 30 BE1/UKR1/RU1; 26 GR1; 22 DK1). The "manager's trust" signal, comparable across league lengths.
+6. **ga_p90** = (goals + assists) per 90, blanked under 450 minutes (too noisy).
+7. **Position groups** (GK, CB, FB, CM, AM/W, FW); 3 players without a position dropped.
+8. **Club strength:** our Elo of the player's club on 14 Jun 2026 (selling side only); all 7,375 matched.
+9. **Missing values:** caps → 0 (none listed = never capped); contract → `contract_missing` flag + league median (negatives clipped to 0); height → position median; foot → "unknown"; ga_p90 for < 450 min → `low_minutes` flag + position median. ("fill + flag": the model can learn whether the gap itself means something.)
+
+### Correlations with log value (first signal check)
+years_left 0.50 · minutes_share 0.47 · cl_minutes 0.41 · ga_p90 0.27 · age −0.13.
+- Contract length correlates partly in reverse (clubs give long contracts to players they already value), so correlation ≠ causation.
+- Age looks weak only because its effect is curved (up, then down). Correlation measures straight lines, hence age².
+- ga_p90 is weak because defenders and goalkeepers rarely score, so performance must be judged within position (Understat would help).
+
+### Final features
+`age, age_sq, years_left, contract_missing, minutes_share, ga_p90, low_minutes, cl_minutes, el_minutes, club_elo, international_caps, height_in_cm, league, pos_group, foot`. The buying club is deliberately not included.
+
+---
+
 ## Open questions / to do
 - [x] Add-ons: base fee is the main figure; total (with add-ons) kept alongside (decided 8 Dec).
 - [ ] Stale-valuation rule for fast-rising young players.
@@ -269,3 +295,4 @@ Notebook: `notebooks/04_eda.ipynb` (written by Pratik, cell by cell).
 | 9 Dec 2026 | Decided on our own player rating (not SofaScore) and two roles for club strength (seller → model, buyer → overpay analysis). Understat offline; Club Elo API unreachable. Built our own Elo from 79k matches (0.92 correlation with Club Elo after tuning); attached buyer/seller strength to signings; fixed a false club match, removed relegated buyers, merged spelling duplicates (667 signings, 307 disclosed fees). |
 | 11 Dec 2026 | Stage 4 EDA started (notebook written by Pratik): fee distribution (log-normal → model on log value), league gap, KDE by league, age vs fee, fee ÷ value. EDA exposed a loan-parsing bug (Notes column); fixed in `wiki_fees.py` (662 signings, 304 disclosed fees, €5.98bn). |
 | 12–13 Dec 2026 | EDA finished: premium vs buyer Elo (weak, league-driven), premium by league (PL 1.36 → La Liga 0.75), position (little effect), contract length (≤1 yr sells at 0.91×). Model input list drafted. |
+| 13 Dec 2026 | Stage 5 done (notebook written by Pratik): model table of 7,375 players × 15 features from 14 leagues with match data; performance from appearances; club Elo; missing values handled with fill + flag. |
