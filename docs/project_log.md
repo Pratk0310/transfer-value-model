@@ -18,9 +18,9 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 3a | Club strength: our own Elo ratings (buyer and seller) | ✅ Done (9 Dec 2026) | `src/club_elo.py`, `src/build_club_strength.py` |
 | 3b | Player performance rating (Understat xG data, 2025–26 and 2026–27) | ⏸ Waiting: Understat offline since 9 Dec | `src/download_understat_clubelo.py` |
 | 4 | EDA | ✅ Done (13 Dec 2026) | `notebooks/04_eda.ipynb` |
-| 5 | Feature engineering | ✅ Done (13 Dec 2026) | `notebooks/05_features.ipynb` → `data/processed/model_table_2026-06-14.parquet` |
-| 6 | Models: OLS hedonic baseline → XGBoost → SHAP | ⏳ To do | |
-| 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | ⏳ To do | |
+| 5 | Feature engineering | ✅ Done (13 Dec 2026; revised after Stage 6) | `notebooks/05_features.ipynb` → `data/processed/model_table_2026-06-14.parquet` |
+| 6 | Models: OLS hedonic baseline → XGBoost → SHAP → out-of-fold fair values | ✅ Done (13 Dec 2026) | `notebooks/06_models.ipynb` → `data/processed/fair_values_2026-06-14.parquet` |
+| 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | 🟡 Core done (13 Dec 2026); charts and backtest to do | `notebooks/07_valuation.ipynb` → `data/processed/valuation_summer_2026.parquet` |
 | 8 | README, charts, LinkedIn carousel and post | ⏳ To do | |
 
 ---
@@ -271,6 +271,103 @@ years_left 0.50 · minutes_share 0.47 · cl_minutes 0.41 · ga_p90 0.27 · age �
 ### Final features
 `age, age_sq, years_left, contract_missing, minutes_share, ga_p90, low_minutes, cl_minutes, el_minutes, club_elo, international_caps, height_in_cm, league, pos_group, foot`. The buying club is deliberately not included.
 
+### Revision after Stage 6 (13 Dec): two data fixes
+Out-of-fold fair values (Stage 6) showed the model badly undervaluing two kinds of player. Both traced back to the data, not the model.
+1. **Players at clubs that weren't in a tracked league in 2025/26.** The dataset's league field (`player_club_domestic_competition_id`) is stale for relegated clubs: Southampton, Ipswich, Swansea, Leicester, Bochum, Monza etc. still show their old top-flight league, but they played 2025/26 in a second tier we have no match data for. Their players had 0 league minutes and looked like non-players (e.g. Harwood-Bellis, Leif Davis: Transfermarkt value 6–8× the model's). **Fix:** keep only players whose current club played at least one tracked-league match between 1 Jul 2025 and 14 Jun 2026 (home or away, from the `games` table; `UNION` of both columns). 7,378 → **6,548** players (829 removed); players with 0 minutes fell from 1,076 to 432.
+2. **Injured players** (e.g. Colwill and Maddison, both out for 2025/26 with knee injuries) look like squad players because the data has no injuries. **Partial fix:** new feature `minutes_prev` = total minutes in 2024/25 (1 Jul 2024 – 30 Jun 2025, all competitions; 0 if none). It helps, but a full season out still drags a player down, which is a stated limitation.
+
+Revised output: **6,546 players × 16 features** (`minutes_prev` added), no missing values.
+
+---
+
+## Stage 6: Models (13 Dec 2026)
+
+Notebook: `notebooks/06_models.ipynb` (written by Pratik). Output: `data/processed/fair_values_2026-06-14.parquet` (6,546 players: Transfermarkt value, model fair value, ratio).
+
+### Set-up
+- Same 80/20 train/test split for both models (`random_state=42`), so they're tested on identical players.
+- Derived inputs: Champions League / Europa League / previous-season minutes ÷ 90 (`cl_games`, `el_games`, `prev_games`, in games-equivalents); club Elo ÷ 100 (`elo_100`), so coefficients read per 100 Elo points.
+- Error measures, on euro values: **median % error** (typical miss, robust to outliers) and **share within 25%** of the Transfermarkt value; plus R² on log value.
+
+### Model 1: linear regression (hedonic baseline, statsmodels formula)
+`log_value ~ age + age² + years_left + contract_missing + minutes_share + ga_p90 + low_minutes + cl_games + el_games + elo_100 + caps + height + prev_games + C(league) + C(pos_group) + C(foot)`
+- Coefficients on log value turn into % effects via (e^b − 1).
+- First version (before the data fixes): value peaks at about age 24.5; +10 percentage points of minutes share ≈ +14%; +100 Elo ≈ +30%; each extra contract year ≈ +18%; each CL game ≈ +7%; vs the Belgian league, Premier League +222%, Serie A +100%, Ligue 1 +92%, Bundesliga +82%, La Liga +39%; goalkeepers −27%; height and preferred foot not significant ("unknown" foot −47% is a data-coverage effect: obscure players lack profile details).
+- Results:
+
+| | Train R² | Test R² | Median % error | Within 25% |
+|---|---|---|---|---|
+| Before data fixes | 0.803 | 0.801 | 46.0% | 27.3% |
+| After data fixes | 0.827 | 0.837 | 41.5% | 30.7% |
+
+### Model 2: XGBoost
+- Same features (no age², since trees capture curves themselves); league, position and foot as `category` dtype (`enable_categorical=True`).
+- Settings: learning rate 0.03, max depth 5, min child weight 5, 80% row and column subsampling, up to 3,000 trees with **early stopping** after 100 rounds without improvement on a validation set (20% of the training set) → about 820–840 trees.
+
+| | Test R² | Median % error | Within 25% |
+|---|---|---|---|
+| Linear regression (final) | 0.84 | 41.5% | 30.7% |
+| **XGBoost (final)** | **0.91** | **30.6%** | **41.8%** |
+| XGBoost before data fixes | 0.87 | 36.7% | 35.3% |
+
+Removing 829 players with misleading data improved both models more than any setting would have. Data quality before model choice.
+
+### Explaining the model
+- **Gain importance** (final): low_minutes 24.9%, club Elo 17.6, minutes share 12.5, league 10.4, CL games 9.1, age 5.7, years left 4.9, previous-season games 3.6. Gain is biased towards features used in early, big splits (low_minutes is a yes/no split that separates non-players first).
+- **SHAP** (TreeExplainer, beeswarm on test players) measures each feature's actual push on each prediction: **league, minutes share and club Elo have the largest effects**; low_minutes drops to 8th. More minutes and a stronger club always raise value. **Age is lopsided:** older players are pushed down by up to about −2.2 in log terms (≈ −90%), while youth helps only moderately. **Champions League games only push up:** not playing in it costs nothing, but playing adds up to about +0.6 (≈ +80%). A linear model can't express one-sided effects like these.
+- **Waterfall example** (first version): Lennart Karl, 18, a regular at Bayern: every feature pushes up → model €118m vs Transfermarkt €60m. Either the model overrates teenagers at elite clubs, or Transfermarkt raises young stars' values gradually: a caution for Stage 7. (In the final version the top predicted test player is Michael Olise: model €132m vs €150m.)
+
+### Out-of-fold fair values (for every player)
+- Test-set predictions only exist for 20% of players. To give **every** player an honest fair value, use **5-fold cross-validation**: split into 5 groups, train on 4, predict the 5th, rotate. Each player is valued by a model that never saw him. Early stopping inside each fold (650–1,073 trees).
+- Median % error across all players: **35.3% → 32.1%** after the data fixes.
+- `tm_vs_fair` = Transfermarkt value ÷ fair value (players worth ≥ €20m inspected):
+  - **Transfermarkt far above the model:** Colwill (5.1×), Givairo Read, Affengruber, Luiz Henrique, Maddison, Jacquet, Víctor Muñoz, Franculino, Trafford, Kane (3.2×). Patterns: injured players (no injury data), backup goalkeepers with recent big fees (Trafford), stars past 30 (Kane: strong age penalty, while Transfermarkt keeps elite older players high).
+  - **Model far above Transfermarkt:** Ernest Poku (0.45×), McKennie, Afonso Moreira, Lewis Miley, Pavlidis, Danso, Garnacho, Tavernier, Asencio, Mamadou Sarr (0.59×): regular starters at strong clubs.
+- These are disagreements, not proof that Transfermarkt is wrong: the model only sees our 16 features. Model error (~30%) sets the margin needed before calling a fee an overpay or a bargain in Stage 7.
+
+---
+
+## Stage 7: Fee vs fair value (13 Dec 2026 →)
+
+Notebook: `notebooks/07_valuation.ipynb` (written by Pratik). Outputs: `data/processed/valuation_summer_2026.parquet` (208 valued deals), `data/processed/signings_without_fair_value.csv` (96 deals not covered).
+
+### Coverage
+- 304 disclosed fees → **208 with a fair value, 89.2% of disclosed spend**.
+- 96 without, for three reasons: (1) no player ID from Stage 2 name matching (e.g. Jaouen, Hackney, Azeez); (2) selling club outside the 14 tracked leagues (Palmeiras, Al-Ittihad, AIK, Salzburg, Grêmio, Real Salt Lake), including players on loan at such clubs in 2025/26 (Alajbegović, Rushworth); (3) selling club in a second tier in 2025/26 (Southampton, Leicester, Middlesbrough, Millwall), removed in the Stage 5 revision.
+- Join detail: both tables had a `league` column (buyer's league vs player's league before the move), so the fair-value one was renamed `from_league` before merging.
+
+### League premium (median fee ÷ ratio, by buying league)
+| Buying league | Fee ÷ fair value | Fee ÷ Transfermarkt |
+|---|---|---|
+| Premier League | **1.75** | 1.35 |
+| Ligue 1 | 1.17 | 0.97 |
+| Serie A | 1.11 | 0.93 |
+| Bundesliga | 0.98 | 0.86 |
+| La Liga | 0.70 | 0.75 |
+
+Why the PL premium is bigger against our fair value: fee ÷ fair = (fee ÷ TM) × (TM ÷ fair), so PL clubs buy players Transfermarkt already rates above our model (young players with potential). Also, fair value is the player's value **at his old club**; a move to a richer league raises value by itself.
+
+### Margin: when is a deal "overpaid" or a "bargain"?
+- The model is ~30% off on a typical player (it predicts an opinion, can't see injuries, potential, contracts or hype, and some features are rough), so small gaps mean nothing.
+- Margin from how much Transfermarkt and our model normally disagree: for 80% of the 6,546 players, TM is **0.52–1.96×** fair value (10th–90th percentile). A deal is flagged only if it is outside that band.
+
+### First verdict (fee ÷ fair value)
+- 48 overpaid, 137 fair range, 23 bargains. **Premier League: 31 of 76 overpaid, 0 bargains**; other leagues 10–15% overpaid.
+- But this mixes the league premium with individual deals.
+
+### Adjusting for the league
+- **Option A, rejected:** re-predict each player with the buyer's league and Elo. Tree models can't extrapolate: a Belgian-league star's minutes and G+A were treated as if produced in the PL (Tzolis → ~€120m). A model only knows situations in its training data, and it never sees a player change leagues.
+- **Option B, used:** `vs_going_rate` = (fee ÷ fair) ÷ the buying league's median (fee ÷ fair). Judges each deal against what clubs in that league normally pay. Same 0.52 / 1.96 margins.
+- Result: 25 overpaid, 33 bargains (PL 11 overpaid / 9 bargains).
+- Biggest overpays (fees ≥ €20m): Brughmans (Liverpool), Trafford (Leeds), Rodri (Barcelona), Yirenkyi (Coventry), Víctor Muñoz (Liverpool), Nathaniel Brown (Bayern), Jacquet (Liverpool), Flemming (Ipswich), Cucurella (Real Madrid), Konstantelias (Dortmund).
+- Biggest bargains by fee: Nicolas Jackson (Aston Villa), Hincapié (Arsenal), Struijk (Brighton), Ruggeri (Aston Villa), Álex Jiménez (Bournemouth), Chema Andrés (Brighton), Iroegbunam (Hull), El Khannouss (Stuttgart).
+
+### Notes the model can't see
+- **Loan-to-buy:** `already_at_buyer` = buyer name appears in the player's club at the snapshot (approximate string check: `"roma" in "as roma"`). **52% of first-verdict bargains vs 22% of fair-range deals vs 10% of overpays** were already at the buyer. Their price was often agreed a year earlier, as an option or obligation, when the player was worth less. Not scouting wins.
+- **Loan to an elite club inflates fair value:** Nicolas Jackson was on loan at Bayern at the snapshot, so his fair value (€64m) reflects a Bayern context; Villa bought him from Chelsea.
+- **Little first-team data:** under 25% of league minutes (Brughmans 0%, Trafford 11%), so fair value rests on little evidence; stale valuations for teenagers.
+- Final notes table: overpaid 17 clean / 4 loan-to-buy / 4 little data; bargains 14 clean / 14 loan-to-buy / 5 little data.
+
 ---
 
 ## Open questions / to do
@@ -282,6 +379,8 @@ years_left 0.50 · minutes_share 0.47 · cl_minutes 0.41 · ga_p90 0.27 · age �
 - [ ] If Understat stays down: fallback for 2026–27 performance from FBref basic stats (≤ 10 requests/minute allowed).
 - [ ] January 2027 signings are out of scope (possible follow-up post).
 - [ ] Backtest the method on summer 2025 signings vs their 2025–26 performance.
+- [ ] Injuries aren't in the data: flag long-term injured players (e.g. Colwill, Maddison) when reading Stage 7 results.
+- [ ] Signings from clubs outside the 14 tracked leagues (incl. relegated / second-tier clubs) have no fair value: list them separately in Stage 7.
 
 ---
 
@@ -296,3 +395,5 @@ years_left 0.50 · minutes_share 0.47 · cl_minutes 0.41 · ga_p90 0.27 · age �
 | 11 Dec 2026 | Stage 4 EDA started (notebook written by Pratik): fee distribution (log-normal → model on log value), league gap, KDE by league, age vs fee, fee ÷ value. EDA exposed a loan-parsing bug (Notes column); fixed in `wiki_fees.py` (662 signings, 304 disclosed fees, €5.98bn). |
 | 12–13 Dec 2026 | EDA finished: premium vs buyer Elo (weak, league-driven), premium by league (PL 1.36 → La Liga 0.75), position (little effect), contract length (≤1 yr sells at 0.91×). Model input list drafted. |
 | 13 Dec 2026 | Stage 5 done (notebook written by Pratik): model table of 7,375 players × 15 features from 14 leagues with match data; performance from appearances; club Elo; missing values handled with fill + flag. |
+| 13 Dec 2026 | Stage 6 done (notebook written by Pratik): linear regression (test R² 0.80) vs XGBoost (0.87); gain vs SHAP; out-of-fold fair values exposed stale-league and injury problems → removed 829 players at non-top-flight clubs, added previous-season minutes → XGBoost test R² 0.91, median error 30.6%; fair values saved for 6,546 players. |
+| 13 Dec 2026 | Stage 7 core (notebook written by Pratik): 208 deals valued (89% of spend); league premium (PL 1.75× fair value); margin from the model's normal disagreement with Transfermarkt; verdict vs each league's going rate (tree-model counterfactual rejected: can't extrapolate across leagues); loan-to-buy and little-data notes. |
