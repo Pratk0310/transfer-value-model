@@ -21,7 +21,7 @@ It's the raw material for the final README, the pipeline documentation and the L
 | 5 | Feature engineering | ✅ Done (13 Dec 2026; revised after Stage 6) | `notebooks/05_features.ipynb` → `data/processed/model_table_2026-06-14.parquet` |
 | 6 | Models: OLS hedonic baseline → XGBoost → SHAP → out-of-fold fair values | ✅ Done (13 Dec 2026) | `notebooks/06_models.ipynb` → `data/processed/fair_values_2026-06-14.parquet` |
 | 7 | Valuation: fair value vs fee → overpaid / bargain; backtest on summer 2025 | 🟡 Core done (13 Dec 2026); backtest done (14 Dec): "overpaid" label not supported → reframe; charts to do | `notebooks/07_valuation.ipynb` → `data/processed/valuation_summer_2026.parquet` |
-| 8 | README, charts, LinkedIn carousel and post | ⏳ To do | |
+| 8 | README, charts, LinkedIn carousel and post | 🟡 Core charts done (14 Dec 2026); write-up to do | `notebooks/09_charts.ipynb` → `outputs/figures/` |
 
 ---
 
@@ -389,7 +389,26 @@ Fees ≥ €10m only: bargain (8 deals) 36% / 1.49×; fair range (143) 46% / 0.9
 
 **Conclusion: the "overpaid" label is not supported.** Players the method would have called overpaid in summer 2025 played at least as much as others and were valued above their fee a year later. The "overpaid" lists are dominated by young players bought for potential; the model judges past evidence, clubs pay for the future, and in 2025 the clubs were mostly right. Caveat: Transfermarkt tends to move values towards the fee after a transfer (anchoring), so value ÷ fee is partly mechanical; playing time is the cleaner outcome, and it shows no penalty either.
 
-**Proposed reframing for the post (pending Pratik's decision):** "price vs evidence". Fair value = what a player's past numbers justify; the gap = what clubs pay for what the numbers can't show yet (potential, scarcity, league wealth). Labels become "premium over evidence" / "discount to evidence" instead of "overpaid" / "bargain".
+**Reframing for the post (decided by Pratik, 14 Dec):** "price vs evidence". Fair value = what a player's past numbers justify; the gap = what clubs pay for what the numbers can't show yet (potential, scarcity, league wealth). Labels become "premium over evidence" / "discount to evidence" instead of "overpaid" / "bargain".
+
+---
+
+## Stage 8: Charts and write-up (14 Dec 2026 →)
+
+Notebook: `notebooks/09_charts.ipynb` (charts 1–2 written by Pratik; chart 3 added by Claude at Pratik's request). Outputs in `outputs/figures/`.
+
+### Design rules used
+- The title states the finding, not the topic.
+- One colour per meaning; a legend only when there is more than one series.
+- Values labelled directly on bars; recessive axes and gridlines; a dashed reference line where "1.0" has a meaning.
+- Colourblind-safe palette: blue `#257de0`, orange `#f47230`, grey `#b5b5b5`; text `#191919` / `#666666`.
+- Two measures on different scales → two panels side by side, never two y-axes.
+- Show n where a group is small.
+
+### Charts
+1. `fig1_league_premium.png`: median fee ÷ fair value by buying league, horizontal bars, dashed line at 1.0. Title: "Premier League clubs pay 1.75× what players' numbers justify".
+2. `fig2_fee_vs_evidence.png`: log–log scatter of fee vs fair value for 208 deals, diagonal = fee equals fair value, coloured by verdict vs the league's going rate (premium / within usual range / discount), 8 names labelled with leader lines (manual positions). Subtitle explains that colour compares with the league's going rate, not the diagonal.
+3. `fig3_backtest.png`: summer 2025 signings with fees ≥ €10m, two panels (league minutes 2025/26; value a year later ÷ fee) by verdict, with n per group (8 / 143 / 38). Title: "Backtest: summer 2025's 'premium' signings played the most and held their value".
 
 ---
 
@@ -402,7 +421,7 @@ Fees ≥ €10m only: bargain (8 deals) 36% / 1.49×; fair range (143) 46% / 0.9
 - [ ] If Understat stays down: fallback for 2026–27 performance from FBref basic stats (≤ 10 requests/minute allowed).
 - [ ] January 2027 signings are out of scope (possible follow-up post).
 - [x] Backtest the method on summer 2025 signings vs their 2025–26 performance (14 Dec: label not supported → reframe).
-- [ ] Decide the post's framing ("price vs evidence" proposed).
+- [x] Post framing: "price vs evidence" (decided 14 Dec).
 - [ ] Injuries aren't in the data: flag long-term injured players (e.g. Colwill, Maddison) when reading Stage 7 results.
 - [ ] Signings from clubs outside the 14 tracked leagues (incl. relegated / second-tier clubs) have no fair value: list them separately in Stage 7.
 
@@ -422,3 +441,4 @@ Fees ≥ €10m only: bargain (8 deals) 36% / 1.49×; fair range (143) 46% / 0.9
 | 13 Dec 2026 | Stage 6 done (notebook written by Pratik): linear regression (test R² 0.80) vs XGBoost (0.87); gain vs SHAP; out-of-fold fair values exposed stale-league and injury problems → removed 829 players at non-top-flight clubs, added previous-season minutes → XGBoost test R² 0.91, median error 30.6%; fair values saved for 6,546 players. |
 | 13 Dec 2026 | Stage 7 core (notebook written by Pratik): 208 deals valued (89% of spend); league premium (PL 1.75× fair value); margin from the model's normal disagreement with Transfermarkt; verdict vs each league's going rate (tree-model counterfactual rejected: can't extrapolate across leagues); loan-to-buy and little-data notes. |
 | 14 Dec 2026 | Backtest (notebook written by Pratik): refactored features and out-of-fold model into `src/features.py` and `src/model.py`; look-ahead bias (contracts, caps) removed; summer 2025: 340 valued deals; "overpaid" players played as much and were worth 1.3× their fee a year later → reframing proposed. |
+| 14 Dec 2026 | Post framing decided ("price vs evidence"). Three core charts made (`09_charts.ipynb`): league premium, fee vs evidence scatter, backtest panels. |
