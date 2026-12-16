@@ -410,6 +410,16 @@ Notebook: `notebooks/09_charts.ipynb` (charts 1–2 written by Pratik; chart 3 a
 2. `fig2_fee_vs_evidence.png`: log–log scatter of fee vs fair value for 208 deals, diagonal = fee equals fair value, coloured by verdict vs the league's going rate (premium / within usual range / discount), 8 names labelled with leader lines (manual positions). Subtitle explains that colour compares with the league's going rate, not the diagonal.
 3. `fig3_backtest.png`: summer 2025 signings with fees ≥ €10m, two panels (league minutes 2025/26; value a year later ÷ fee) by verdict, with n per group (8 / 143 / 38). Title: "Backtest: summer 2025's 'premium' signings played the most and held their value".
 
+### Infographic redesign for LinkedIn (14 Dec 2026, made by Claude at Pratik's request)
+The first versions looked like default matplotlib output, so the three charts were redesigned as a 3-page carousel.
+- `src/infographic.py`: house style. Warm off-white page `#F5F1E8`, ink `#1B1B1B`, muted `#8A8578`, neutral `#C4BCAA`, accent orange `#E4572E` (the story: Premier League / paid for potential), blue `#2E5EAA` (paid less than the numbers). `page()` draws a 4:5 page (1080 × 1350 px, LinkedIn portrait) with a kicker, a condensed headline that states the finding, a subtitle, and a footer with sources, "PRATIK DAS" and the page number.
+- Fonts: Barlow and Barlow Condensed in `assets/fonts/` (SIL Open Font License, `OFL.txt`), loaded with `FontProperties(fname=...)` so the notebook works on any machine.
+- `notebooks/10_infographics.ipynb` → `outputs/figures/post_1_league_premium.png`, `post_2_fee_vs_evidence.png`, `post_3_backtest.png`.
+  1. "The Premier League pays 75% more than the numbers say": bars with league names above, big numbers, deal counts, dashed fair-price line.
+  2. "Who paid for potential, and who got a discount": scatter with in-chart zone labels instead of a legend; 5 named players with fee and fair value.
+  3. "Last summer, the 'expensive' signings were worth it": scoreboard of the backtest (minutes, value ÷ fee) with a one-line takeaway.
+- The original `09_charts.ipynb` is kept unchanged.
+
 ---
 
 ## Open questions / to do
