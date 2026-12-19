@@ -422,11 +422,85 @@ The first versions looked like default matplotlib output, so the three charts we
 
 ---
 
+## Act 3: 2026/27 so far, "has the evidence caught up with the price?" (16 Dec 2026 →)
+
+Notebook: `notebooks/11_act3_winter.ipynb` (Pratik). Also made on 16 Dec: README rewritten; `docs/pipeline.html` (full walkthrough of every cell and script); duplicate Cells 14–16 removed from `05_features`.
+
+### Plan
+Keep the trained rule *season evidence → value* and feed it each signing's 2026/27 evidence at the winter break → "fair value now", compared with the fee and with the June fair value. Transfermarkt's actual December values can't be used (dataset paused; Transfermarkt can't be scraped).
+
+### Data source decision
+- **Match-rating sites rejected:** FotMob's terms prohibit scraping; Flashscore similar; ratings are black boxes; and the model can only use features it was trained on.
+- **premierleague.com rejected:** terms allow private/personal use only and forbid reproducing/re-utilising material or building a database from it; Premier League only.
+- **FBref chosen:** basic stats (minutes, starts, goals, assists) for all five leagues. FBref lost its advanced (Opta) stats in Jan 2026; basic stats remain. Bot limit: max 10 requests/minute.
+- Scripted downloads got **403** (blocked), so the 4 pages were saved by hand in the browser. "Webpage, HTML only" missed the JavaScript-filled player table; **"Webpage, Complete"** worked. Files: `data/raw/fbref/{big5_players, big5_squads, ucl_players, uel_players}_2026-12-16.html`.
+- Parsing: remove HTML comment markers (FBref hides tables in comments), flatten two-row headers (`col[1]`), drop duplicate column names and repeated header rows, `pd.to_numeric`, strip country prefixes from club names (`^[a-z]{2,3} `). Rows: Big 5 2,377 players; Champions League 797; Europa League 830; 96 clubs.
+
+### Matching to the signings
+- Key = normalised name + **birth year** (two different "Nicolás González" on FBref). Five manual aliases (e.g. "Kos Karetsas", "Emanuel Emegha", "Kostas Tzolakis", "Hamed Junior Traorè", "Nicolás González").
+- Minutes, goals, assists summed across a player's rows (moves inside the top five, e.g. Enzo Fernández 26 min Chelsea + 904 min Man City); current club = club with most minutes.
+- **194 of 208** valued signings found. 14 not in FBref's top-five list (e.g. Brughmans, Rulli, Morata, Kamiński): no top-five league minutes or moved out. Treatment to decide.
+- Several players moved again after their signing (Openda → Lyon, Álex Jiménez → Fiorentina, Nobel Mendy → Hull, Boulaye Dia → Rennes): flag in the analysis.
+
+### Status of each signing (17 Dec)
+FBref only lists players with at least one top-five league minute, so the 14 missing really have 0 minutes (bench, injured, too young, or loaned outside the top five). Each signing gets a status: **at buyer 188**, **no league minutes 14**, **moved on 6** (sold or loaned again: Openda, Álex Jiménez, Medina's Marseille deal, Fabbian, Hamed Traoré, Nobel Mendy). Rows are matched to the buyer with `match_club_name` (aliases "Gladbach", "Paris SG"); minutes, goals and assists are summed over a player's rows.
+
+**Fix:** `TODAY` is now fixed to the date the pages were saved (`"2026-12-16"`), not `date.today()`: after midnight the notebook looked for files dated the 17th. Data date ≠ run date.
+
+### Features at the winter break (188 at buyer)
+- `minutes_share` = top-five league minutes ÷ (games the buying club has played × 90), from the squads table.
+- `ga_p90`, `low_minutes`: same rules as Stage 5 (under 450 minutes → flag + position median).
+- European games scaled to an 8-game league phase: minutes ÷ 90 × 8 ÷ club's games so far (club games = most-used player's matches).
+- `league` and `elo_100` = the **buying** club's; `elo_100` uses the **December Elo** from notebook 12 (until 20 Dec it used June Elo); `prev_games` = 2025/26 minutes; age at the cutoff.
+- Feature list = backtest list (no contract/caps: contracts in the dataset stop in July).
+
+### Model
+XGBoost trained on the 6,339 players of the June 2026 table **excluding all summer signings**, so both predictions for each signing come from a model that never saw him (**582 trees** on Pratik's machine after the 20 Dec fixes; small differences between machines are normal with random subsampling). Each signing predicted twice: June features → `fair_june_m`; December features → `fair_now_m`.
+
+Median fee ÷ fair value, June → now (Pratik's run, December Elo): Premier League 1.76 → **1.34**; Ligue 1 1.17 → 0.56; Bundesliga 1.04 → 0.74; Serie A 1.09 → 1.02; La Liga 0.88 → 0.77. (With June Elo on 17 Dec: 1.25 / 0.64 / 0.76 / 1.09 / 0.72.) Fair value rises partly **just by moving** (league and club strength change), so *fair now vs fair June* mixes the move and performance; *fee vs fair now* is the clean test (both describe the player at his new club).
+
+### Winter verdict (same 1.96 margin as Stage 7)
+| June verdict | At buyer | Evidence caught up (fee ≤ fair now) | Within range | Still far above (> 1.96×) |
+|---|---|---|---|---|
+| Premium over evidence | 22 | 7 (32%) | 8 | 7 (32%) |
+| Fair range | 141 | 64 (45%) | 44 | 33 (23%) |
+| Discount | 25 | 22 (88%) | 3 | 0 |
+| All | 188 | 93 (49%) | 55 | 40 |
+
+(Final baseline of 20 Dec: December Elo + fixed row order. The 17 Dec run with June Elo had 91 / 64 / 33, and 9 of 22 premium deals caught up.)
+
+Paying for potential is a higher-variance bet, not simply a mistake. Caught up: Jacquet (fair €11m → €67m; 97% of minutes; fee €64m), Víctor Muñoz (€9m → €54m), Zion Suzuki, Sean Steur; big fees caught up: Manzambi (fair now €125m), Godts, Nicolas Jackson, Ferran Torres, Vušković, Gordon. **Nathaniel Brown** dropped from "caught up" to 1.04× (within range) once Bayern's Elo fall (−338) was used. Still far above: Sávio (Spurs, €88m, 26% of minutes, 4.4×), Rodri (Barcelona, 30, 4.0×), Quenda, Baleba (Man United, 17% of minutes, 3.3×), Mateus Fernandes and Tonali (Spurs, ~3×: regulars but few goals + assists), Lacroix, Gonçalo Ramos.
+
+**Limitation:** goals + assists is the only quality measure, so midfielders whose value is control, pressing or progression (Tonali, Fernandes) are undervalued; xG/passing data would help (lost from FBref in Jan 2026; Understat still down).
+
+Outputs: `data/processed/act3_winter_2026-12-16.parquet`, `act3_not_at_buyer_2026-12-16.csv`.
+
+### Club strength at the winter break (notebook 12, 20 Dec)
+Notebook: `notebooks/12_elo_winter.ipynb` (Pratik). Until now `elo_100` for December used each buyer's **June** rating, so a club's bad half-season (Bayern) didn't count.
+
+- **Source: football-data.org API (v4).** Free plan after registration: 12 competitions incl. the top five leagues and the Champions League, scores slightly delayed, max 10 calls/minute. The Europa League is **not** in the free plan, so EL games don't update Elo (limitation).
+- **API key handling:** stored as a Windows environment variable (`setx FOOTBALL_DATA_KEY ...`), read with `os.environ.get("FOOTBALL_DATA_KEY")`, sent in the `X-Auth-Token` header. Never typed in a notebook or the chat, so it can't reach GitHub. Checked: the saved JSON files contain no key.
+- **Download:** `/competitions/{code}/matches?season=2026&status=FINISHED` for PL, PD, SA, BL1, FL1, CL; one JSON per competition in `data/raw/football_data/{code}_2026-12-20.json` (git-ignored); 7 s pause between calls. 822 finished matches (PL 154, LaLiga 164, Serie A 152, Bundesliga 118, Ligue 1 126, CL 108).
+- **Team names → our clubs:** top-five teams matched within their own league to `top5_clubs_2026_27.csv` (start = June Elo, incl. imputed values for promoted clubs); other CL teams matched to `club_elo.parquet`. **Fuzzy matching was confidently wrong** ("RCD Espanyol de Barcelona" → Barcelona, "Sabah FK" → Başakşehir) and missed Rennes, Brest, AEK and Sporting → `FD_ALIASES` (8 names) and `NOT_IN_DATA` (Sabah, Slovan Bratislava). Lesson: print the whole mapping and check it by eye. 111 teams, 2 not in our data → start at the 20th percentile of the non-top-five CL clubs (1,743).
+- **Update:** same formula and settings as `src/club_elo.py` (imported: `K`, `HOME_ADVANTAGE`, `EUROPE_WEIGHT`, `margin_multiplier`), continuing from the June ratings in date order; CL games weighted `EUROPE_WEIGHT`.
+- **Biggest moves:** Bayern −338 (2,259 → 1,922), Stuttgart −180, Man United −164, Arsenal −158; Dortmund +231, Real Madrid +223, Barcelona +164, Lazio +155, Villarreal +140, Como +135.
+- Output: `data/processed/club_elo_winter_2026-12-20.csv` (96 top-five clubs; all 71 buyers covered). Used in `11_act3_winter` Cell 6: `dec["elo_100"] = dec["buyer"].map(elo_now) / 100`.
+- **Bug on the way:** the two new lines were first added as new cells at the end of the notebook, so Run All trained and predicted with June Elo and only changed `elo_100` afterwards. A notebook runs top to bottom: the change has to go where the value is used.
+
+### Reproducibility fix (20 Dec)
+Re-running the same notebook gave a different number of trees (574 → 665) with nothing changed. Cause: the first query in `src/features.py` had no `ORDER BY`, and DuckDB (which reads in parallel) doesn't promise a row order, so `train_test_split` picked a different 20% each time. Fix: `ORDER BY r.player_id` at the end of the query. Every run now gives the same split and model (582 trees). Backtest numbers (`08_backtest`) may shift slightly once if re-run, then stay fixed.
+
+### Still to do
+Carousel page 4 (dumbbell: fair June → fair now vs fee, 10 big names); after 31 Dec: save the FBref pages again and set `TODAY`; re-download football-data.org matches with a new `DATA_DATE`; update the Elo file name in `11_act3_winter` Cell 6; Run All in notebook 12, then 11.
+
+---
+
 ## Open questions / to do
 - [x] Add-ons: base fee is the main figure; total (with add-ons) kept alongside (decided 8 Dec).
 - [ ] Stale-valuation rule for fast-rising young players.
 - [ ] Some players' "club before" in the dataset is a loan club (e.g. Palestra at Cagliari, owned by Atalanta). Fine for features, but worth noting in EDA.
 - [ ] Cut-off date for 2026–27 performance data (proposed: 31 Dec 2026, same for all leagues).
+- [ ] Europa League games don't update Elo (not in football-data.org's free plan).
 - [ ] Re-run `src/download_understat_clubelo.py` once Understat is back; then build the xG-based rating.
 - [ ] If Understat stays down: fallback for 2026–27 performance from FBref basic stats (≤ 10 requests/minute allowed).
 - [ ] January 2027 signings are out of scope (possible follow-up post).
@@ -452,3 +526,6 @@ The first versions looked like default matplotlib output, so the three charts we
 | 13 Dec 2026 | Stage 7 core (notebook written by Pratik): 208 deals valued (89% of spend); league premium (PL 1.75× fair value); margin from the model's normal disagreement with Transfermarkt; verdict vs each league's going rate (tree-model counterfactual rejected: can't extrapolate across leagues); loan-to-buy and little-data notes. |
 | 14 Dec 2026 | Backtest (notebook written by Pratik): refactored features and out-of-fold model into `src/features.py` and `src/model.py`; look-ahead bias (contracts, caps) removed; summer 2025: 340 valued deals; "overpaid" players played as much and were worth 1.3× their fee a year later → reframing proposed. |
 | 14 Dec 2026 | Post framing decided ("price vs evidence"). Three core charts made (`09_charts.ipynb`): league premium, fee vs evidence scatter, backtest panels. |
+| 16 Dec 2026 | README rewritten; `docs/pipeline.html` built; Act 3 started: FBref chosen (pages saved by hand after 403), parsed, 194 of 208 signings matched by name + birth year. |
+| 17 Dec 2026 | Act 3 model done (notebook by Pratik): statuses, December features, model without the signings, fair value now; 91 of 188 signings' evidence has caught up with the fee; 9 of 22 premium deals. |
+| 20 Dec 2026 | Notebook 12 (by Pratik): club Elo updated to the winter break from 822 football-data.org matches (Bayern −338, Dortmund +231); fuzzy club matches checked by eye and fixed with aliases. Act 3 now uses December Elo; `ORDER BY` added to `features.py` so runs are reproducible. Final baseline: 93 of 188 caught up; 7 of 22 premium deals; PL median fee ÷ fair now 1.34. |

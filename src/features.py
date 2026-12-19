@@ -44,6 +44,7 @@ def build_model_table(con, snapshot, elo_path="../data/processed/club_elo.parque
         JOIN players AS p ON r.player_id = p.player_id
         WHERE r.rn = 1
           AND r.value_date >= DATE '{snapshot}' - INTERVAL 365 DAY
+        ORDER BY r.player_id   -- fixed row order, so every run gives the same split and model
     """).df()
 
     # Cell 3 (SNAP -> snap)
